@@ -1,7 +1,7 @@
 name: sentinel
 on:
   schedule:
-    - cron: '*/30 * * * *'
+    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
 permissions:
   contents: write
@@ -16,8 +16,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: load state
         run: |
-          git fetch origin estado || true
-          git show origin/estado:estado.json > estado.json 2>/dev/null || rm -f estado.json
+          # state must load or the run fails: never restart from zero by accident
+          git fetch --depth=1 origin estado
+          git show FETCH_HEAD:estado.json > estado.json
+          test -s estado.json
       - name: selftest
         run: python sentinel.py selftest
       - name: watch inbox
@@ -33,7 +35,7 @@ jobs:
       - name: save state (always, so failures leave a trace)
         if: always()
         run: |
-          [ -f estado.json ] || exit 0
+          [ -s estado.json ] || exit 0
           cp estado.json "$RUNNER_TEMP/estado.json"
           git config user.name sentinel
           git config user.email sentinel@users.noreply.github.com

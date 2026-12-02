@@ -61,7 +61,7 @@ def run():
     uid, alerted = dict(st.get('uid', {})), list(st.get('avisados', []))
     own = os.environ['IMAP_USER'].split('@')[1]
     n_new = n_alert = 0
-    M = imaplib.IMAP4_SSL(os.environ['IMAP_HOST'], 993)
+    M = imaplib.IMAP4_SSL(os.environ['IMAP_HOST'], 993, timeout=60)
     M.login(os.environ['IMAP_USER'], os.environ['IMAP_PASS'])
     try:
         for f in FOLDERS:
@@ -76,21 +76,33 @@ def run():
                 m = email.message_from_bytes(raw)
                 sender = email.utils.parseaddr(m.get('From') or '')[1].lower()
                 subj = subject_of(m)
-                key = hashlib.sha256((m.get('Message-ID') or f'{f}:{u}').strip().encode()).hexdigest()
+                key = hashlib.sha256((m.get('Message-ID') or '').strip().encode() or raw).hexdigest()
                 n_new += 1
                 if is_human_reply(sender, subj, own) and key not in alerted:
                     body = ' '.join(body_of(m).split())
-                    ok_slack = slack(f'📬 *Respuesta de un prospecto en {os.environ["IMAP_USER"]}* (aviso desde la nube)\n'
-                                     f'• *{m.get("From")}* · {subj}\n  {body[:300]}')
-                    forward(f'Respuesta de prospecto: {subj}', f'De: {m.get("From")}\nAsunto: {subj}\n\n{body_of(m)[:3000]}\n\n'
+                    sent = []
+                    try:  # independent channels: one delivered is enough
+                        sent.append(bool(slack(f'📬 *Respuesta de un prospecto en {os.environ["IMAP_USER"]}* (aviso desde la nube)\n'
+                                     f'• *{m.get("From")}* · {subj}\n  {body[:300]}')))
+                    except Exception as e:
+                        print('slack-fallo', type(e).__name__)
+                    try:
+                        forward(f'Respuesta de prospecto: {subj}', f'De: {m.get("From")}\nAsunto: {subj}\n\n{body_of(m)[:3000]}\n\n'
                             '(Aviso desde la nube. El correo original va adjunto: abrelo y responde desde ahi.)', raw)
-                    if not ok_slack:
-                        print('slack-fallo')  # the e-mail already went out; only a code is logged
+                        sent.append(True)
+                    except Exception as e:
+                        print('correo-fallo', type(e).__name__)
+                    if not any(sent):
+                        raise RuntimeError('both channels failed')  # UID not advanced: retried next run
                     alerted.append(key)
+                    json.dump({**st, 'uid': uid, 'avisados': alerted[-500:]}, open(path, 'w', encoding='utf-8'))  # survives a killed run
                     n_alert += 1
                 uid[f] = u  # advance only after this message was fully handled
     finally:
-        M.logout()
+        try:
+            M.logout()
+        except Exception:
+            pass
         json.dump({'uid': uid, 'avisados': alerted[-500:], 'ok': True,
                    'ultima_vuelta': datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')}, open(path, 'w', encoding='utf-8'))
     print(f'ok nuevos={n_new} avisos={n_alert}')
