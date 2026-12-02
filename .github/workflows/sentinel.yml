@@ -1,0 +1,45 @@
+name: sentinel
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: sentinel
+  cancel-in-progress: false
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: load state
+        run: |
+          git fetch origin estado || true
+          git show origin/estado:estado.json > estado.json 2>/dev/null || rm -f estado.json
+      - name: selftest
+        run: python sentinel.py selftest
+      - name: watch inbox
+        env:
+          IMAP_HOST: ${{ secrets.IMAP_HOST }}
+          IMAP_USER: ${{ secrets.IMAP_USER }}
+          IMAP_PASS: ${{ secrets.IMAP_PASS }}
+          FORWARD_TO: ${{ secrets.FORWARD_TO }}
+          SLACK_TOKEN: ${{ secrets.SLACK_TOKEN }}
+          SLACK_CHANNEL: ${{ secrets.SLACK_CHANNEL }}
+          STATE_FILE: estado.json
+        run: python sentinel.py
+      - name: save state (always, so failures leave a trace)
+        if: always()
+        run: |
+          [ -f estado.json ] || exit 0
+          cp estado.json "$RUNNER_TEMP/estado.json"
+          git config user.name sentinel
+          git config user.email sentinel@users.noreply.github.com
+          git checkout -q --orphan estado-nuevo
+          git rm -rq --cached .
+          cp "$RUNNER_TEMP/estado.json" estado.json
+          git add estado.json
+          git commit -qm "estado $(date -u +%FT%TZ)"
+          git push -fq origin estado-nuevo:estado
