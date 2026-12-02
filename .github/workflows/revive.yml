@@ -29,7 +29,7 @@ jobs:
           age=$(( ($(date +%s) - $(date -d "$(jq -r '.[0].createdAt' <<< "$J")" +%s)) / 60 ))
           echo "active=$active age=$age"
           if [ "$active" = 0 ] || [ "$age" -gt 40 ]; then
-            for id in $(jq -r '.[]|select(.status!="completed")|.databaseId' <<< "$J"); do gh run cancel "$id" -R "$R" || true; done
+            for id in $(jq -r '.[]|select(.status!="completed")|.databaseId' <<< "$J"); do gh api -X POST "repos/$R/actions/runs/$id/force-cancel" || true; done
             gh workflow run sentinel.yml --ref main -R "$R"
             echo REVIVED; say "⚠️ Correos Avatiun: la nube se detuvo y ya la volví a arrancar."
           else
