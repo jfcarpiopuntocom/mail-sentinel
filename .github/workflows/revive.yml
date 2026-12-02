@@ -1,0 +1,43 @@
+# Watchdog: every 15 min (environment "espera") restarts sentinel if it stopped or got stuck, and tells the owner.
+# sentinel in turn restarts this workflow, so either one can bring the other back.
+name: revive
+on:
+  schedule:
+    - cron: '12,42 * * * *'
+  workflow_dispatch:
+permissions:
+  actions: write
+concurrency:
+  group: revive
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: espera
+    env:
+      GH_TOKEN: ${{ github.token }}
+      R: ${{ github.repository }}
+      SLACK_TOKEN: ${{ secrets.SLACK_TOKEN }}
+      SLACK_CHANNEL: ${{ secrets.SLACK_CHANNEL }}
+    steps:
+      - name: check sentinel
+        run: |
+          say() { jq -n --arg c "$SLACK_CHANNEL" --arg t "$1" '{channel:$c,text:$t}' | curl -s -X POST https://slack.com/api/chat.postMessage -H "Authorization: Bearer $SLACK_TOKEN" -H 'Content-Type: application/json; charset=utf-8' -d @- | jq -r '"slack ok=\(.ok)"'; }
+          J=$(gh run list -R "$R" -w sentinel.yml -L 10 --json databaseId,status,conclusion,createdAt)
+          active=$(jq '[.[]|select(.status!="completed")]|length' <<< "$J")
+          age=$(( ($(date +%s) - $(date -d "$(jq -r '.[0].createdAt' <<< "$J")" +%s)) / 60 ))
+          echo "active=$active age=$age"
+          if [ "$active" = 0 ] || [ "$age" -gt 40 ]; then
+            for id in $(jq -r '.[]|select(.status!="completed")|.databaseId' <<< "$J"); do gh run cancel "$id" -R "$R" || true; done
+            gh workflow run sentinel.yml --ref main -R "$R"
+            echo REVIVED; say "⚠️ Correos Avatiun: la nube se detuvo y ya la volví a arrancar."
+          else
+            # newest finished run failed and at most 2 recent failures: tell once or twice, not forever
+            read -r last fails < <(jq -r '[.[]|select(.status=="completed")]|"\(.[0].conclusion) \([.[0:4][]|select(.conclusion=="failure")]|length)"' <<< "$J")
+            if [ "$last" = failure ] && [ "$fails" -le 2 ]; then say "⚠️ Correos Avatiun: la nube corre, pero no pudo leer el buzón."; fi
+          fi
+      - name: next
+        if: always()
+        run: |
+          for i in 1 2 3 4 5; do gh workflow run revive.yml --ref main -R "$R" && exit 0; sleep 20; done; exit 1

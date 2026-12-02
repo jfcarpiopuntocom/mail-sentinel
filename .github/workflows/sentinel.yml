@@ -58,6 +58,8 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # bring the watchdog back if it is not alive
+          if [ "$(gh run list -R "$GITHUB_REPOSITORY" -w revive.yml -L 10 --json status -q '[.[]|select(.status!="completed")]|length')" = 0 ]; then gh workflow run revive.yml --ref main -R "$GITHUB_REPOSITORY" || true; fi
           for i in 1 2 3 4 5; do
             gh workflow run sentinel.yml --ref main -R "$GITHUB_REPOSITORY" && exit 0
             sleep 20
