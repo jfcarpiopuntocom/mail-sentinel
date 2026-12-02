@@ -1,4 +1,4 @@
-# Watchdog: every 15 min (environment "espera") restarts sentinel if it stopped or got stuck, and tells the owner.
+# Watchdog: every 15 min (environment "espera") restarts sentinel silently if it stopped or got stuck.
 # sentinel in turn restarts this workflow, so either one can bring the other back.
 name: revive
 on:
@@ -31,7 +31,7 @@ jobs:
           if [ "$active" = 0 ] || [ "$age" -gt 40 ]; then
             for id in $(jq -r '.[]|select(.status!="completed")|.databaseId' <<< "$J"); do gh api -X POST "repos/$R/actions/runs/$id/force-cancel" || true; done
             gh workflow run sentinel.yml --ref main -R "$R"
-            echo REVIVED; say "⚠️ Correos Avatiun: la nube se detuvo y ya la volví a arrancar."
+            echo REVIVED  # silent: the owner is told only about what could not be fixed
           else
             # newest finished run failed and at most 2 recent failures: tell once or twice, not forever
             read -r last fails < <(jq -r '[.[]|select(.status=="completed")]|"\(.[0].conclusion) \([.[0:4][]|select(.conclusion=="failure")]|length)"' <<< "$J")
